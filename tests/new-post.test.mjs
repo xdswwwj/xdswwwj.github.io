@@ -14,9 +14,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { dateParts } from '../src/lib/posts-pure.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SOURCE_SCRIPT = join(REPO_ROOT, 'scripts', 'new-post.mjs');
+const SOURCE_POSTS_PURE = join(REPO_ROOT, 'src', 'lib', 'posts-pure.mjs');
 
 function withTempWorkspace(fn) {
 	const dir = mkdtempSync(join(tmpdir(), 'blog-new-post-test-'));
@@ -24,11 +26,16 @@ function withTempWorkspace(fn) {
 	mkdirSync(scriptsDir, { recursive: true });
 	const scriptPath = join(scriptsDir, 'new-post.mjs');
 	copyFileSync(SOURCE_SCRIPT, scriptPath);
+	// new-post.mjs 가 '../src/lib/posts-pure.mjs' 를 import 한다 (이 파일은 다른 것을 import 하지 않음).
+	const libDir = join(dir, 'src', 'lib');
+	mkdirSync(libDir, { recursive: true });
+	copyFileSync(SOURCE_POSTS_PURE, join(libDir, 'posts-pure.mjs'));
 
-	const run = (args = []) =>
+	const run = (args = [], env = {}) =>
 		spawnSync(process.execPath, [scriptPath, ...args], {
 			cwd: dir,
 			encoding: 'utf8',
+			env: { ...process.env, ...env },
 		});
 
 	try {
@@ -139,6 +146,32 @@ describe('new-post 스크립트', () => {
 				assert.notEqual(res.status, 0, `실패해야 하는 인자: ${badArgs.join(' ')}`);
 			}
 			assert.equal(existsSync(join(dir, 'src', 'content', 'blog')), false);
+		});
+	});
+
+	test('--date 없이 TZ=UTC 로 실행해도 서울(Asia/Seoul) 기준 오늘 날짜로 만든다', () => {
+		withTempWorkspace(({ dir, run }) => {
+			const seoulToday = () => {
+				const { year, month, day } = dateParts(new Date());
+				return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+			};
+			// 실행 도중 서울 날짜가 바뀌어도 걸리지 않게 앞뒤 날짜를 둘 다 받아 준다.
+			const before = seoulToday();
+			const res = run(['--title', 'Seoul Date', '--category', '회고'], { TZ: 'UTC' });
+			const after = seoulToday();
+			assert.equal(res.status, 0, res.stderr);
+
+			const match = res.stdout.match(/만들었습니다: (\S+)/);
+			assert.ok(match, res.stdout);
+			const created = match[1];
+			const date = created.match(/(\d{4}-\d{2}-\d{2})-seoul-date\.md$/)?.[1];
+			assert.ok(date, created);
+			assert.ok([before, after].includes(date), `파일 날짜 ${date} 가 서울 날짜(${before}/${after})와 다름`);
+
+			const [year, month] = date.split('-');
+			const expected = join(dir, 'src', 'content', 'blog', year, month, `${date}-seoul-date.md`);
+			assert.equal(existsSync(expected), true);
+			assert.match(readFileSync(expected, 'utf8'), new RegExp(`pubDate: '${date}'`));
 		});
 	});
 

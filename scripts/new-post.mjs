@@ -3,11 +3,13 @@
 // 사용: npm run new-post -- --title "제목" --category 카테고리 [--date YYYY-MM-DD] [--slug x] [--input 재료.md]
 // --input: 재료 파일 내용을 글 맨 아래 HTML 주석(<!-- 재료 ... -->)으로 붙인다. 발행 전에 지워야 한다(publish-post 가 막음).
 // 결과: src/content/blog/YYYY/MM/YYYY-MM-DD-<slug>.md (draft: true)
+// --date 를 주지 않으면 서울(Asia/Seoul) 기준 오늘 날짜를 쓴다 (기계 시간대와 상관없음, publish-post 와 같은 기준).
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { dateParts } from '../src/lib/posts-pure.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const BLOG_DIR = join(ROOT, 'src', 'content', 'blog');
@@ -21,10 +23,11 @@ function fail(message) {
 	process.exit(1);
 }
 
-function todayLocal() {
-	const d = new Date();
+// 서울(Asia/Seoul) 기준 오늘 'YYYY-MM-DD'
+function todaySeoul() {
+	const { year, month, day } = dateParts(new Date());
 	const pad = (n) => String(n).padStart(2, '0');
-	return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+	return `${year}-${pad(month)}-${pad(day)}`;
 }
 
 function isValidDate(value) {
@@ -77,7 +80,7 @@ if (!title) fail('--title 이 비었습니다.');
 const category = (values.category ?? '').trim();
 if (!category) fail('--category 가 비었습니다.');
 
-const date = (values.date ?? todayLocal()).trim();
+const date = (values.date ?? todaySeoul()).trim();
 if (!isValidDate(date)) fail(`--date 형식이 잘못됐습니다: "${date}" (YYYY-MM-DD)`);
 
 let slug;
