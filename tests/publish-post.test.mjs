@@ -19,6 +19,9 @@ function withTempWorkspace(fn) {
 	mkdirSync(join(dir, 'scripts'));
 	const newPost = join(dir, 'scripts', 'new-post.mjs');
 	copyFileSync(NEW_POST, newPost);
+	// new-post.mjs 가 '../src/lib/posts-pure.mjs' 를 import 하므로 같이 복사한다.
+	mkdirSync(join(dir, 'src', 'lib'), { recursive: true });
+	copyFileSync(join(REPO_ROOT, 'src', 'lib', 'posts-pure.mjs'), join(dir, 'src', 'lib', 'posts-pure.mjs'));
 	const run = (script, args, env = {}) =>
 		spawnSync(process.execPath, [script, ...args], {
 			cwd: dir,
