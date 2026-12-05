@@ -215,7 +215,31 @@ function inspectDist(distDir, { forbiddenStrings = [] } = {}) {
 		assert.equal(existsSync(join(distDir, 'blog', draftId, 'index.html')), false);
 		assert.equal(existsSync(join(distDir, 'og', `${draftId}.png`)), false);
 	}
-	for (const xmlName of ['rss.xml', 'sitemap-0.xml']) {
+	const robots = readFileSync(join(distDir, 'robots.txt'), 'utf8');
+	const sitemapIndex = readFileSync(join(distDir, 'sitemap-index.xml'), 'utf8');
+	const sitemapUrls = [...sitemapIndex.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => new URL(match[1]));
+	assert.ok(sitemapUrls.length > 0, '사이트맵 인덱스에 사이트맵 주소가 있어야 합니다.');
+	const sitemapIndexUrl = new URL('sitemap-index.xml', sitemapUrls[0]);
+	assert.equal(robots, `User-agent: *\nAllow: /\n\nSitemap: ${sitemapIndexUrl.href}\n`);
+	assert.equal(resolveDistTarget(distDir, sitemapIndexUrl.pathname), join(distDir, 'sitemap-index.xml'));
+
+	for (const sitemapUrl of sitemapUrls) {
+		const sitemapFile = resolveDistTarget(distDir, sitemapUrl.pathname);
+		assert.ok(sitemapFile, `사이트맵 파일(${sitemapUrl.pathname})이 dist 에 있어야 합니다.`);
+		const sitemap = readFileSync(sitemapFile, 'utf8');
+		const pagePaths = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) =>
+			decodeURIComponent(new URL(match[1]).pathname).replace(/\/$/, ''),
+		);
+		assert.ok(pagePaths.length > 0, `${sitemapUrl.pathname}: 페이지 주소가 있어야 합니다.`);
+		for (const draftId of draftIds) {
+			assert.ok(!pagePaths.includes(`/blog/${draftId}`), `${sitemapUrl.pathname}: draft 글(${draftId})이 포함되었습니다.`);
+		}
+		for (const token of forbiddenStrings) {
+			assert.ok(!sitemap.includes(token), `${sitemapUrl.pathname}: draft 표식(${token})이 포함되었습니다.`);
+		}
+	}
+
+	for (const xmlName of ['rss.xml']) {
 		const xmlPath = join(distDir, xmlName);
 		if (!existsSync(xmlPath)) continue;
 		const xml = readFileSync(xmlPath, 'utf8');
@@ -359,25 +383,14 @@ heroImage: './hero.jpg'
 				'',
 				'빈 description 은 content="" 메타로 출력되어야 합니다.',
 			);
-			assert.ok(
-				!longTitleHtml.includes('class="p-desc"'),
-				'빈 description 일 때 빈 p-desc 문단이 렌더되지 않아야 합니다.',
-			);
-			assert.ok(
-				!longTitleHtml.includes('class="chips p-tags"'),
-				'태그 0개 글에는 태그 목록이 렌더되지 않아야 합니다.',
+			assert.ok(!longTitleHtml.includes('class="post-tags"'), '태그 0개 글에는 태그 목록이 없어야 합니다.');
+			assert.match(
+				longTitleHtml,
+				/<div class="cover post-hero-bg">\s*<div class="cover-art" /,
+				'대표 이미지가 없는 글에는 기본 표지가 있어야 합니다.',
 			);
 
-			assert.ok(
-				!longTitleHtml.includes('class="p-hero"'),
-				'heroImage 가 없는 글에는 대표 이미지 영역이 렌더되지 않아야 합니다.',
-			);
-			assert.ok(
-				longTitleHtml.includes('class="p-rule"'),
-				'heroImage 가 없는 글은 글 머리 아래 구분선이 그대로 있어야 합니다.',
-			);
-
-			// heroImage 가 있는 글: 글 머리(header 와 본문 사이)에 대표 이미지가 실제 파일로 나와야 함
+			// 대표 이미지가 있는 글은 본문 앞 표지에 실제 이미지 파일을 표시한다.
 			const heroHtml = readFileSync(
 				join(
 					DIST_DIR,
@@ -390,15 +403,9 @@ heroImage: './hero.jpg'
 				),
 				'utf8',
 			);
-			const heroMatch = heroHtml.match(
-				/<\/header>\s*<figure class="p-hero"[^>]*>\s*(<img\b[^>]*>)\s*<\/figure>/,
-			);
-			assert.ok(heroMatch, '글 머리(header) 바로 아래에 대표 이미지 figure.p-hero 가 있어야 합니다.');
-			assert.ok(
-				heroHtml.indexOf('class="p-hero"') < heroHtml.indexOf('class="prose"'),
-				'대표 이미지는 본문보다 앞에 나와야 합니다.',
-			);
-			assert.ok(!heroHtml.includes('class="p-rule"'), '대표 이미지가 있으면 구분선은 빠져야 합니다.');
+			const heroMatch = heroHtml.match(/<div class="cover post-hero-bg">\s*(<img\b[^>]*>)/);
+			assert.ok(heroMatch, '글 표지에 대표 이미지가 있어야 합니다.');
+			assert.ok(heroMatch.index < heroHtml.indexOf('class="prose"'), '대표 이미지는 본문보다 앞에 나와야 합니다.');
 			const heroSrc = heroMatch[1].match(/\bsrc="([^"]+)"/)?.[1];
 			assert.ok(heroSrc, '대표 이미지 <img> 에 src 가 있어야 합니다.');
 			const heroFile = resolveDistTarget(DIST_DIR, heroSrc.split('?')[0]);
