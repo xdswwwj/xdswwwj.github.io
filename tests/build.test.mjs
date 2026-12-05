@@ -15,6 +15,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+const { default: astroConfig } = await import('../astro.config.mjs');
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const CONTENT_DIR = join(ROOT, 'src', 'content', 'blog');
 const DIST_DIR = join(ROOT, 'dist');
@@ -119,11 +120,14 @@ function collectDraftPostIds(contentDir) {
 	return drafts;
 }
 
-function inspectDist(distDir, { forbiddenStrings = [] } = {}) {
+function inspectDist(distDir, { forbiddenStrings = [], expectDrafts = false } = {}) {
 	const htmlFiles = collectFiles(distDir, (f) => f.endsWith('.html'));
 	assert.ok(htmlFiles.length > 0, 'dist 안에 HTML 파일이 있어야 합니다.');
 
 	const draftIds = collectDraftPostIds(CONTENT_DIR);
+	if (expectDrafts) {
+		assert.ok(draftIds.length > 0, 'fixture 빌드에는 draft 글이 1개 이상 있어야 합니다.');
+	}
 	const linkCounts = { blog: 0, tags: 0, categories: 0 };
 
 	for (const htmlFile of htmlFiles) {
@@ -215,29 +219,116 @@ function inspectDist(distDir, { forbiddenStrings = [] } = {}) {
 		assert.equal(existsSync(join(distDir, 'blog', draftId, 'index.html')), false);
 		assert.equal(existsSync(join(distDir, 'og', `${draftId}.png`)), false);
 	}
-	const robots = readFileSync(join(distDir, 'robots.txt'), 'utf8');
-	const sitemapIndex = readFileSync(join(distDir, 'sitemap-index.xml'), 'utf8');
-	const sitemapUrls = [...sitemapIndex.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => new URL(match[1]));
-	assert.ok(sitemapUrls.length > 0, '사이트맵 인덱스에 사이트맵 주소가 있어야 합니다.');
-	const sitemapIndexUrl = new URL('sitemap-index.xml', sitemapUrls[0]);
-	assert.equal(robots, `User-agent: *\nAllow: /\n\nSitemap: ${sitemapIndexUrl.href}\n`);
-	assert.equal(resolveDistTarget(distDir, sitemapIndexUrl.pathname), join(distDir, 'sitemap-index.xml'));
+	// robots.txt · sitemap-index.xml · 하위 사이트맵 연결 및 draft 제외 확인
+	assert.ok(astroConfig?.site, 'astro.config.mjs 에 site 설정이 있어야 합니다.');
+	const expectedSiteOrigin = new URL(astroConfig.site).origin;
 
-	for (const sitemapUrl of sitemapUrls) {
-		const sitemapFile = resolveDistTarget(distDir, sitemapUrl.pathname);
-		assert.ok(sitemapFile, `사이트맵 파일(${sitemapUrl.pathname})이 dist 에 있어야 합니다.`);
-		const sitemap = readFileSync(sitemapFile, 'utf8');
-		const pagePaths = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) =>
-			decodeURIComponent(new URL(match[1]).pathname).replace(/\/$/, ''),
+	const robotsPath = join(distDir, 'robots.txt');
+	assert.equal(existsSync(robotsPath), true, 'dist/robots.txt 파일이 있어야 합니다.');
+	const robots = readFileSync(robotsPath, 'utf8');
+	const robotsLines = robots.split(/\r?\n/).map((line) => line.trim());
+	assert.ok(
+		robotsLines.includes('User-agent: *'),
+		'robots.txt 에 "User-agent: *" 줄이 있어야 합니다.',
+	);
+	assert.ok(robotsLines.includes('Allow: /'), 'robots.txt 에 "Allow: /" 줄이 있어야 합니다.');
+
+	const sitemapLines = robotsLines.filter((line) => /^Sitemap:/i.test(line));
+	assert.equal(
+		sitemapLines.length,
+		1,
+		`robots.txt 에 Sitemap 줄이 정확히 1개여야 하지만 ${sitemapLines.length}개입니다.`,
+	);
+
+	const sitemapRawUrl = sitemapLines[0].replace(/^Sitemap:\s*/i, '').trim();
+	assert.ok(sitemapRawUrl.length > 0, 'robots.txt 의 Sitemap 주소가 비어 있습니다.');
+	const sitemapIndexUrl = new URL(sitemapRawUrl);
+	assert.equal(
+		sitemapIndexUrl.origin,
+		expectedSiteOrigin,
+		`robots.txt 의 Sitemap origin(${sitemapIndexUrl.origin})이 astro.config.mjs site(${expectedSiteOrigin})와 다릅니다.`,
+	);
+	assert.equal(
+		sitemapIndexUrl.search,
+		'',
+		'robots.txt 의 Sitemap 주소에 쿼리 문자열이 없어야 합니다.',
+	);
+	assert.equal(sitemapIndexUrl.hash, '', 'robots.txt 의 Sitemap 주소에 해시가 없어야 합니다.');
+
+	const expectedSitemapIndexPath = join(distDir, 'sitemap-index.xml');
+	const resolvedSitemapIndex = resolveDistTarget(distDir, sitemapIndexUrl.pathname);
+	assert.equal(
+		resolvedSitemapIndex,
+		expectedSitemapIndexPath,
+		`robots.txt 의 Sitemap 경로(${sitemapIndexUrl.pathname})가 실제 dist/sitemap-index.xml 을 가리켜야 합니다.`,
+	);
+
+	const sitemapIndex = readFileSync(resolvedSitemapIndex, 'utf8');
+	const childSitemapUrls = [...sitemapIndex.matchAll(/<loc>([^<]+)<\/loc>/gi)].map(
+		(match) => new URL(match[1].trim()),
+	);
+	assert.ok(
+		childSitemapUrls.length > 0,
+		'sitemap-index.xml 에 하위 사이트맵 <loc> 가 1개 이상 있어야 합니다.',
+	);
+
+	const sitemapPagePaths = [];
+	for (const sitemapUrl of childSitemapUrls) {
+		assert.equal(
+			sitemapUrl.origin,
+			expectedSiteOrigin,
+			`하위 사이트맵 origin(${sitemapUrl.origin})이 astro.config.mjs site(${expectedSiteOrigin})와 다릅니다.`,
 		);
-		assert.ok(pagePaths.length > 0, `${sitemapUrl.pathname}: 페이지 주소가 있어야 합니다.`);
+		const sitemapFile = resolveDistTarget(distDir, sitemapUrl.pathname);
+		assert.ok(
+			sitemapFile,
+			`sitemap-index.xml 이 가리키는 하위 사이트맵(${sitemapUrl.pathname})이 dist 에 있어야 합니다.`,
+		);
+		const sitemap = readFileSync(sitemapFile, 'utf8');
+		const pageLocs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/gi)].map(
+			(match) => new URL(match[1].trim()),
+		);
+		assert.ok(pageLocs.length > 0, `${sitemapUrl.pathname}: 페이지 <loc> 주소가 있어야 합니다.`);
+
+		for (const pageUrl of pageLocs) {
+			assert.equal(
+				pageUrl.origin,
+				expectedSiteOrigin,
+				`${sitemapUrl.pathname}: 페이지 origin(${pageUrl.origin})이 astro.config.mjs site(${expectedSiteOrigin})와 다릅니다.`,
+			);
+			const decodedPath = decodeURIComponent(pageUrl.pathname).replace(/\/$/, '');
+			sitemapPagePaths.push(decodedPath);
+			for (const draftId of draftIds) {
+				assert.ok(
+					!decodedPath.includes(draftId) && decodedPath !== `/blog/${draftId}`,
+					`${sitemapUrl.pathname}: draft 글(${draftId}) 주소가 포함되었습니다.`,
+				);
+			}
+			for (const token of forbiddenStrings) {
+				assert.ok(
+					!decodedPath.includes(token),
+					`${sitemapUrl.pathname}: draft 표식(${token})이 주소에 포함되었습니다.`,
+				);
+			}
+		}
+
 		for (const draftId of draftIds) {
-			assert.ok(!pagePaths.includes(`/blog/${draftId}`), `${sitemapUrl.pathname}: draft 글(${draftId})이 포함되었습니다.`);
+			assert.ok(
+				!sitemap.includes(draftId),
+				`${sitemapUrl.pathname}: draft 글(${draftId})이 포함되었습니다.`,
+			);
 		}
 		for (const token of forbiddenStrings) {
-			assert.ok(!sitemap.includes(token), `${sitemapUrl.pathname}: draft 표식(${token})이 포함되었습니다.`);
+			assert.ok(
+				!sitemap.includes(token),
+				`${sitemapUrl.pathname}: draft 표식(${token})이 포함되었습니다.`,
+			);
 		}
 	}
+	assert.ok(
+		sitemapPagePaths.some((p) => p.startsWith('/blog/')),
+		'하위 사이트맵에 /blog/ 글 주소가 1개 이상 포함되어야 합니다.',
+	);
 
 	for (const xmlName of ['rss.xml']) {
 		const xmlPath = join(distDir, xmlName);
@@ -250,6 +341,8 @@ function inspectDist(distDir, { forbiddenStrings = [] } = {}) {
 			assert.ok(!xml.includes(token), `${xmlName}: draft 표식(${token})이 포함되었습니다.`);
 		}
 	}
+
+	return { sitemapPagePaths };
 }
 
 describe('빌드 결과물 및 경계 경우 검증', () => {
@@ -361,8 +454,17 @@ heroImage: './hero.jpg'
 
 			runBuild();
 
-			// 전체 HTML · 메타 · 내부 링크 · draft 제외 검사
-			inspectDist(DIST_DIR, { forbiddenStrings: [draftSentinel] });
+			// 전체 HTML · 메타 · 내부 링크 · robots.txt · 사이트맵 · draft 제외 검사
+			const { sitemapPagePaths } = inspectDist(DIST_DIR, {
+				forbiddenStrings: [draftSentinel],
+				expectDrafts: true,
+			});
+			assert.ok(
+				sitemapPagePaths.includes(
+					`/blog/${FIXTURE_NAME}/2026/11/2026-11-09-long-title-empty-desc`,
+				),
+				'발행된 fixture 글 주소는 사이트맵에 포함되어야 합니다.',
+			);
 
 			// 경계 경우별 세부 출력 확인
 			const longTitleHtml = readFileSync(
