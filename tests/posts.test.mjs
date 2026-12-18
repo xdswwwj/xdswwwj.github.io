@@ -27,37 +27,135 @@ function makePost(id, { pubDate, category = '아키텍처', tags = [] } = {}) {
 }
 
 describe('toRssItem', () => {
-	test('분류와 태그를 처음 나온 순서로 한 번씩 담고 내부 필드는 제외한다', () => {
+	test('분류와 태그를 순서대로 categories에 담고 link를 /blog/<id>/ 꼴로 만든다', () => {
 		const pubDate = new Date('2026-11-01');
-		const post = makePost('rss', {
+		const post = makePost('hello-rss', {
 			pubDate,
-			category: '개발',
-			tags: ['블로그', '개발', 'RSS', '블로그'],
+			category: 'dev',
+			tags: ['astro', 'rss'],
 		});
-		Object.assign(post.data, { heroImage: 'cover.png', draft: false, series: '연재', updatedDate: pubDate });
 
 		assert.deepEqual(toRssItem(post), {
-			title: '제목 rss',
-			description: '설명 rss',
+			title: '제목 hello-rss',
+			description: '설명 hello-rss',
 			pubDate,
-			link: '/blog/rss/',
-			categories: ['개발', '블로그', 'RSS'],
+			link: '/blog/hello-rss/',
+			categories: ['dev', 'astro', 'rss'],
 		});
+
+		const nested = makePost('2026/11/hello-rss', {
+			pubDate,
+			category: 'dev',
+			tags: ['astro'],
+		});
+		assert.equal(toRssItem(nested).link, '/blog/2026/11/hello-rss/');
 	});
 
-	test('빈 분류와 태그는 건너뛴다', () => {
-		const post = makePost('empty', {
+	test('tags에 category와 같은 값이나 중복 태그가 있어도 처음 나온 순서대로 한 번만 담는다', () => {
+		const post = makePost('dedup', {
+			pubDate: '2026-11-01',
+			category: 'dev',
+			tags: ['astro', 'dev', 'rss', 'astro', 'dev'],
+		});
+
+		assert.deepEqual(toRssItem(post).categories, ['dev', 'astro', 'rss']);
+	});
+
+	test('heroImage·draft:true·series 등 내부 필드가 있어도 결과 키는 정확히 5개다', () => {
+		const pubDate = new Date('2026-11-01');
+		const post = makePost('internal-fields', {
+			pubDate,
+			category: 'dev',
+			tags: ['astro', 'rss'],
+		});
+		Object.assign(post.data, {
+			heroImage: 'cover.png',
+			draft: true,
+			series: '연재',
+			updatedDate: pubDate,
+			slug: 'custom-slug',
+		});
+
+		const item = toRssItem(post);
+		assert.deepEqual(Object.keys(item).sort(), [
+			'categories',
+			'description',
+			'link',
+			'pubDate',
+			'title',
+		]);
+		assert.equal('heroImage' in item, false);
+		assert.equal('draft' in item, false);
+		assert.equal('series' in item, false);
+	});
+
+	test('tags가 undefined·생략·빈 배열·null이어도 오류 없이 [category]를 돌려준다', () => {
+		const withUndefined = makePost('undef-tags', {
+			pubDate: '2026-11-01',
+			category: 'dev',
+			tags: undefined,
+		});
+		assert.deepEqual(toRssItem(withUndefined).categories, ['dev']);
+
+		const omitted = makePost('omitted-tags', {
+			pubDate: '2026-11-01',
+			category: 'dev',
+		});
+		delete omitted.data.tags;
+		assert.deepEqual(toRssItem(omitted).categories, ['dev']);
+
+		const withEmpty = makePost('empty-tags', {
+			pubDate: '2026-11-01',
+			category: 'dev',
+			tags: [],
+		});
+		assert.deepEqual(toRssItem(withEmpty).categories, ['dev']);
+
+		const withNull = makePost('null-tags', {
+			pubDate: '2026-11-01',
+			category: 'dev',
+			tags: null,
+		});
+		assert.deepEqual(toRssItem(withNull).categories, ['dev']);
+	});
+
+	test('빈 분류·빈 태그·긴 제목과 많은 태그도 오류 없이 처리하고 원본을 바꾸지 않는다', () => {
+		const emptyCat = makePost('empty-cat', {
 			pubDate: '2026-11-01',
 			category: '',
-			tags: ['', undefined, 'RSS'],
+			tags: ['', undefined, 'rss'],
 		});
-		assert.deepEqual(toRssItem(post).categories, ['RSS']);
-	});
+		assert.deepEqual(toRssItem(emptyCat).categories, ['rss']);
 
-	test('태그가 없으면 분류만 담는다', () => {
-		const post = makePost('no-tags', { pubDate: '2026-11-01', category: '개발' });
-		delete post.data.tags;
-		assert.deepEqual(toRssItem(post).categories, ['개발']);
+		const allEmpty = makePost('all-empty', {
+			pubDate: '2026-11-01',
+			category: '',
+			tags: [],
+		});
+		assert.deepEqual(toRssItem(allEmpty).categories, []);
+
+		const longTitle = '가'.repeat(500);
+		const longDescription = '나'.repeat(1000);
+		const manyTags = Array.from({ length: 20 }, (_, i) => `tag-${i}`);
+		const longPost = {
+			id: 'long-post',
+			data: {
+				title: longTitle,
+				description: longDescription,
+				pubDate: new Date('2026-11-01'),
+				category: 'dev',
+				tags: manyTags,
+			},
+		};
+
+		const item = toRssItem(longPost);
+		assert.equal(item.title, longTitle);
+		assert.equal(item.description, longDescription);
+		assert.deepEqual(item.categories, ['dev', ...manyTags]);
+
+		item.categories.push('mutated');
+		assert.equal(longPost.data.tags.length, 20);
+		assert.equal(longPost.data.tags.includes('mutated'), false);
 	});
 });
 
