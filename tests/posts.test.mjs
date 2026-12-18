@@ -10,6 +10,7 @@ import {
 	getRelated,
 	groupByMonth,
 	readingTime,
+	toRssItem,
 } from '../src/lib/posts-pure.mjs';
 
 function makePost(id, { pubDate, category = '아키텍처', tags = [] } = {}) {
@@ -24,6 +25,41 @@ function makePost(id, { pubDate, category = '아키텍처', tags = [] } = {}) {
 	}
 	return { id, data };
 }
+
+describe('toRssItem', () => {
+	test('분류와 태그를 처음 나온 순서로 한 번씩 담고 내부 필드는 제외한다', () => {
+		const pubDate = new Date('2026-11-01');
+		const post = makePost('rss', {
+			pubDate,
+			category: '개발',
+			tags: ['블로그', '개발', 'RSS', '블로그'],
+		});
+		Object.assign(post.data, { heroImage: 'cover.png', draft: false, series: '연재', updatedDate: pubDate });
+
+		assert.deepEqual(toRssItem(post), {
+			title: '제목 rss',
+			description: '설명 rss',
+			pubDate,
+			link: '/blog/rss/',
+			categories: ['개발', '블로그', 'RSS'],
+		});
+	});
+
+	test('빈 분류와 태그는 건너뛴다', () => {
+		const post = makePost('empty', {
+			pubDate: '2026-11-01',
+			category: '',
+			tags: ['', undefined, 'RSS'],
+		});
+		assert.deepEqual(toRssItem(post).categories, ['RSS']);
+	});
+
+	test('태그가 없으면 분류만 담는다', () => {
+		const post = makePost('no-tags', { pubDate: '2026-11-01', category: '개발' });
+		delete post.data.tags;
+		assert.deepEqual(toRssItem(post).categories, ['개발']);
+	});
+});
 
 describe('readingTime', () => {
 	test('빈 문자열·공백·생략 입력이면 최솟값 약 1분을 반환한다', () => {

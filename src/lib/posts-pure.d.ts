@@ -7,6 +7,27 @@ export interface PostLike {
 	};
 }
 
+export interface RssPostLike {
+	id: string;
+	data: {
+		title: string;
+		description: string;
+		pubDate: Date;
+		category: string;
+		tags?: string[];
+	};
+}
+
+export interface RssItem {
+	title: string;
+	description: string;
+	pubDate: Date;
+	link: string;
+	categories: string[];
+}
+
+export function toRssItem(post: RssPostLike): RssItem;
+
 export type PostMonthLike<T extends PostLike = PostLike> = {
 	year: number;
 	month: number;

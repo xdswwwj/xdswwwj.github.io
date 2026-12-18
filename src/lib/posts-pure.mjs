@@ -48,6 +48,12 @@ export function formatKoreanDate(date, { withYear = true } = {}) {
 export const newestFirst = (a, b) =>
 	b.data.pubDate.valueOf() - a.data.pubDate.valueOf();
 
+export function toRssItem(post) {
+	const { title, description, pubDate, category, tags } = post.data;
+	const categories = [...new Set([category, ...(tags ?? [])].filter(Boolean))];
+	return { title, description, pubDate, link: `/blog/${post.id}/`, categories };
+}
+
 /** Korean reading estimate, excluding whitespace, at about 500 characters/minute. */
 export function readingTime(body = '') {
 	const minutes = Math.max(1, Math.round(String(body ?? '').replace(/\s/g, '').length / 500));
